@@ -18,25 +18,32 @@
   // ===========================================
 
   /**
-   * Detect selected columns by looking for column headers with text-white class
+   * Detect selected column headers in the current Clay UI.
+   * Clay tags selected header fields with data-testid="table-header-field-selected-N"
+   * and applies bg-bg-action-active to the inner button.
    */
   function getSelectedColumns() {
-    const allElements = document.querySelectorAll('[class*="text-white"]');
-    const selectedColumns = [];
+    const seen = new Set();
+    const selected = [];
 
-    allElements.forEach(el => {
-      const text = el.textContent?.trim();
-      const rect = el.getBoundingClientRect();
-      if (text && text.length < 50 && rect.top < 200 && rect.top > 100) {
-        selectedColumns.push({
-          name: text,
-          position: Math.round(rect.left)
-        });
-      }
-    });
+    const pushCell = (cell) => {
+      if (!cell || seen.has(cell)) return;
+      seen.add(cell);
+      const name = (cell.textContent || '').trim();
+      if (!name) return;
+      selected.push({ name, position: Math.round(cell.getBoundingClientRect().left) });
+    };
 
-    selectedColumns.sort((a, b) => a.position - b.position);
-    return selectedColumns.map(c => c.name);
+    document
+      .querySelectorAll('[data-testid^="table-header-field-selected-"]')
+      .forEach(el => pushCell(el.closest('[data-testid="table-header-cell"]') || el));
+
+    document
+      .querySelectorAll('[data-testid="table-header-cell"] button.bg-bg-action-active')
+      .forEach(btn => pushCell(btn.closest('[data-testid="table-header-cell"]')));
+
+    selected.sort((a, b) => a.position - b.position);
+    return selected.map(c => c.name);
   }
 
   /**
