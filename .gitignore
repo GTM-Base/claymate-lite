@@ -1,0 +1,6 @@
+# Local debugging captures — contain session data, never commit
+*.har
+before.rtf
+after.rtf
+before.txt
+after.txt
