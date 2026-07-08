@@ -18,25 +18,41 @@
   // ===========================================
 
   /**
-   * Detect selected columns by looking for column headers with text-white class
+   * Column selection, tracked by the extension itself.
+   * Clay's own selection highlight is transient (cleared as soon as focus
+   * moves to this panel), so instead of scraping styling we mirror clicks on
+   * header cells, which carry the field ID: id="table-header-cell-<fieldId>".
+   * Plain click selects one column, cmd/ctrl/shift-click toggles more,
+   * clicking into the grid clears — same feel as Clay's native selection.
    */
-  function getSelectedColumns() {
-    const allElements = document.querySelectorAll('[class*="text-white"]');
-    const selectedColumns = [];
+  const selectedColumnMap = new Map(); // fieldId -> display name
 
-    allElements.forEach(el => {
-      const text = el.textContent?.trim();
-      const rect = el.getBoundingClientRect();
-      if (text && text.length < 50 && rect.top < 200 && rect.top > 100) {
-        selectedColumns.push({
-          name: text,
-          position: Math.round(rect.left)
-        });
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('#claymate-free-container')) return; // panel clicks keep selection
+    const cell = e.target.closest('[data-testid="table-header-cell"]');
+    if (cell && cell.id.startsWith('table-header-cell-')) {
+      const fieldId = cell.id.slice('table-header-cell-'.length);
+      const name = cell.querySelector('p')?.textContent?.trim() || fieldId;
+      if (e.metaKey || e.ctrlKey || e.shiftKey) {
+        if (selectedColumnMap.has(fieldId)) selectedColumnMap.delete(fieldId);
+        else selectedColumnMap.set(fieldId, name);
+      } else {
+        selectedColumnMap.clear();
+        selectedColumnMap.set(fieldId, name);
       }
-    });
+    } else if (e.target.closest('[data-testid^="cell-"]')) {
+      selectedColumnMap.clear();
+    }
+    // ponytail: clicks elsewhere (Clay side panels, menus) keep the selection;
+    // worst case is a stale tag list until the next header/grid click.
+  }, true);
 
-    selectedColumns.sort((a, b) => a.position - b.position);
-    return selectedColumns.map(c => c.name);
+  function getSelectedColumns() {
+    return [...selectedColumnMap.values()];
+  }
+
+  function getSelectedColumnIds() {
+    return [...selectedColumnMap.keys()];
   }
 
   /**
@@ -128,9 +144,18 @@
     const fields = [];
     const fieldOrder = [];
 
-    const gridViews = tableData.gridViews || tableData.table?.gridViews || [];
-    const view = gridViews.find(v => v.id === viewId);
-    const viewFieldOrder = view?.fieldOrder || [];
+    const views = tableData.table?.views || tableData.views ||
+      tableData.gridViews || tableData.table?.gridViews || [];
+    const view = views.find(v => v.id === viewId);
+    let viewFieldOrder = view?.fieldOrder || [];
+    // Current API shape: view.fields is a map of fieldId -> { order, isVisible, ... }
+    // where order is a fractional-index string (sorts lexicographically).
+    if (viewFieldOrder.length === 0 && view?.fields) {
+      viewFieldOrder = Object.entries(view.fields)
+        .filter(([, s]) => s.isVisible !== false)
+        .sort(([, a], [, b]) => (a.order < b.order ? -1 : a.order > b.order ? 1 : 0))
+        .map(([id]) => id);
+    }
 
     const orderedFieldIds = viewFieldOrder.length > 0
       ? viewFieldOrder
@@ -798,9 +823,9 @@
         return;
       }
 
-      const selectedColumnNames = getSelectedColumns();
+      const selectedIds = getSelectedColumnIds();
 
-      if (selectedColumnNames.length === 0) {
+      if (selectedIds.length === 0) {
         showStatus('ctc-selection-status', 'No columns selected', 'error');
         return;
       }
@@ -810,11 +835,8 @@
 
       const { fields, fieldOrder } = await fetchFullFieldConfigs(context.tableId, context.viewId);
 
-      const selectedFields = fields.filter(f => selectedColumnNames.includes(f.name));
-      const selectedFieldOrder = fieldOrder.filter(id => {
-        const field = fields.find(f => f.id === id);
-        return field && selectedColumnNames.includes(field.name);
-      });
+      const selectedFields = fields.filter(f => selectedIds.includes(f.id));
+      const selectedFieldOrder = fieldOrder.filter(id => selectedIds.includes(id));
 
       if (selectedFields.length === 0) {
         showStatus('ctc-selection-status', 'Could not find selected columns', 'error');
